@@ -18,6 +18,9 @@ public struct HTMLReporter: AnalysisReporter {
             "<option value=\"\(escape(path))\">\(escape(HumanReportSupport.displayPath(path, in: result)))</option>"
         }.joined(separator: "\n")
         let date = ISO8601DateFormatter().string(from: result.generatedAt)
+        let analysisTime = result.timing.map {
+            "<p class=\"timestamp\">\(escape(HumanReportSupport.analysisTime($0)))</p>"
+        } ?? ""
         let summaryTitle: String
         let summaryText: String
         if !issues.isEmpty {
@@ -47,9 +50,7 @@ public struct HTMLReporter: AnalysisReporter {
           <p>\(escape(summaryText))</p>
           <a href="#manual">Ir para a validação manual <span aria-hidden="true">↗</span></a>
         </div>
-        """ : diagnostics.enumerated().map { index, diagnostic in
-            renderDiagnostic(diagnostic, index: index + 1, result: result)
-        }.joined(separator: "\n")
+        """ : renderFindingGroups(diagnostics, result: result)
         let checklist = HumanReportSupport.manualChecks.enumerated().map { index, check in
             "<li><label><input type=\"checkbox\" id=\"manual-\(index)\"><span>\(escape(check))</span></label></li>"
         }.joined(separator: "\n")
@@ -78,7 +79,7 @@ public struct HTMLReporter: AnalysisReporter {
           <main id="main" class="wrap">
             <section class="hero" aria-labelledby="report-title">
               <div><p class="eyebrow">Código mais acessível, ajuste por ajuste</p><h1 id="report-title">Revisão de<br>acessibilidade<span class="accent">.</span></h1><p class="hero-description">Encontre o ponto no código, entenda o impacto para quem usa o app e revise a correção sugerida.</p></div>
-              <div class="summary-panel"><span class="eyebrow">Nesta execução</span><h2>\(escape(summaryTitle))</h2><p>\(escape(summaryText))</p><p class="timestamp">Gerado em <time datetime="\(escape(date))">\(escape(date.replacingOccurrences(of: "T", with: " ").replacingOccurrences(of: "Z", with: " UTC")))</time></p></div>
+              <div class="summary-panel"><span class="eyebrow">Nesta execução</span><h2>\(escape(summaryTitle))</h2><p>\(escape(summaryText))</p><p class="timestamp">Gerado em <time datetime="\(escape(date))">\(escape(date.replacingOccurrences(of: "T", with: " ").replacingOccurrences(of: "Z", with: " UTC")))</time></p>\(analysisTime)</div>
             </section>
             <div class="stats" aria-label="Resumo da análise">
               \(stat(result.summary.bySeverity["high", default: 0], label: "Prioridade alta", detail: "Revise primeiro", severity: "high"))
@@ -97,8 +98,8 @@ public struct HTMLReporter: AnalysisReporter {
                 <div><label for="file-filter">Arquivo</label><select id="file-filter"><option value="">Todos os arquivos</option>\(fileOptions)</select></div>
                 <button class="button secondary" type="button" id="clear-filters">Limpar filtros</button>
               </div>
-              <p id="result-count" class="result-count interactive" role="status" aria-live="polite" hidden>\(diagnostics.count) de \(diagnostics.count) ocorrências · prioridade alta primeiro</p>
-              <noscript><p class="scope-note">Todas as ocorrências estão disponíveis abaixo. Para buscar, use a busca do navegador; para compartilhar, selecione e copie o texto.</p></noscript>
+              <p id="result-count" class="result-count interactive" role="status" hidden>\(diagnostics.count) de \(diagnostics.count) ocorrências</p>
+              <noscript><p class="scope-note">Abra um tema e uma regra para consultar as ocorrências.</p></noscript>
               <div class="findings-list">\(findingContent)</div>
               <div id="no-matches" class="empty-state" hidden><h3>Nenhuma ocorrência corresponde aos filtros</h3><p>Tente outro termo ou limpe os filtros para voltar à lista completa.</p><button class="button" type="button" id="reset-empty">Mostrar todas as ocorrências</button></div>
             </section>
@@ -121,6 +122,84 @@ public struct HTMLReporter: AnalysisReporter {
         </body>
         </html>
         """
+    }
+
+    private enum FindingCategory: String, CaseIterable {
+        case namesAndImages
+        case textTouchAndColor
+        case controlsGesturesAndMotion
+        case other
+
+        init(rule: String) {
+            switch rule {
+            case "SAC001", "SAC002", "SAC006": self = .namesAndImages
+            case "SAC003", "SAC004", "SAC005", "SAC009": self = .textTouchAndColor
+            case "SAC007", "SAC008", "SAC010", "SAC011": self = .controlsGesturesAndMotion
+            default: self = .other
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .namesAndImages: "Nomes e imagens"
+            case .textTouchAndColor: "Texto, toque e cor"
+            case .controlsGesturesAndMotion: "Controles, gestos e movimento"
+            case .other: "Outras regras"
+            }
+        }
+
+        var description: String {
+            switch self {
+            case .namesAndImages: "Rótulos, imagens e metadados acessíveis."
+            case .textTouchAndColor: "Dynamic Type, tamanho dos controles e uso da cor."
+            case .controlsGesturesAndMotion: "Ocultação, gestos de toque e arrasto, animações repetitivas."
+            case .other: ""
+            }
+        }
+    }
+
+    private func renderFindingGroups(_ diagnostics: [Diagnostic], result: AnalysisResult) -> String {
+        // Keep the priority-ordered occurrence numbers used by existing permalinks.
+        let categories = Dictionary(grouping: diagnostics.enumerated()) {
+            FindingCategory(rule: $0.element.ruleIdentifier)
+        }
+        return FindingCategory.allCases.compactMap { category in
+            guard let findings = categories[category] else { return nil }
+            let rules = Dictionary(grouping: findings, by: { $0.element.ruleIdentifier })
+            let orderedRules = rules.values.sorted { left, right in
+                let first = left[0].element
+                let second = right[0].element
+                return (HumanReportSupport.priorityRank(first.severity), first.ruleIdentifier)
+                    < (HumanReportSupport.priorityRank(second.severity), second.ruleIdentifier)
+            }
+            let ruleGroups = orderedRules.map { ruleFindings in
+                let diagnostic = ruleFindings[0].element
+                let title = RuleGuidance.forDiagnostic(diagnostic).title
+                let priority = HumanReportSupport.severityLabel(diagnostic.severity).lowercased()
+                let priorityLabel = ruleFindings.allSatisfy { $0.element.severity == diagnostic.severity }
+                    ? "Prioridade" : "Maior prioridade"
+                let cards = ruleFindings.map { index, finding in
+                    renderDiagnostic(finding, index: index + 1, result: result)
+                }.joined(separator: "\n")
+                return """
+                <details class="finding-rule">
+                  <summary><span class="group-label"><span class="rule-id">\(escape(diagnostic.ruleIdentifier))</span><strong>\(escape(title))</strong><span class="badge \(diagnostic.severity.rawValue)">\(priorityLabel) \(priority)</span></span>\(findingCount(ruleFindings.count))</summary>
+                  <div class="rule-findings">\(cards)</div>
+                </details>
+                """
+            }.joined(separator: "\n")
+            let description = category.description.isEmpty ? "" : "<span class=\"category-description\">\(category.description)</span>"
+            return """
+            <details class="finding-category" data-category="\(category.rawValue)">
+              <summary><span class="group-label"><strong>\(category.title)</strong>\(description)</span>\(findingCount(findings.count))</summary>
+              <div class="category-rules">\(ruleGroups)</div>
+            </details>
+            """
+        }.joined(separator: "\n")
+    }
+
+    private func findingCount(_ total: Int) -> String {
+        "<span class=\"group-count\"><span class=\"filtered-count\" hidden></span>\(total) \(total == 1 ? "ocorrência" : "ocorrências")</span>"
     }
 
     private func renderDiagnostic(_ diagnostic: Diagnostic, index: Int, result: AnalysisResult) -> String {
@@ -278,6 +357,19 @@ public struct HTMLReporter: AnalysisReporter {
     .filters label{display:block;font-size:11px;font-weight:700;margin-bottom:7px}
     .filters input,.filters select{width:100%;height:42px;border:1px solid var(--line);border-radius:6px;background:var(--white);padding:8px 10px;font-size:12px;color:var(--ink)}
     .filters input::placeholder{color:var(--muted)}
+    .finding-category,.finding-rule{min-width:0;border:1px solid var(--line);border-radius:10px;background:var(--white)}
+    .finding-category>summary,.finding-rule>summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;min-height:48px;padding:14px 18px;cursor:pointer;list-style:none}
+    .finding-category>summary::-webkit-details-marker,.finding-rule>summary::-webkit-details-marker{display:none}
+    .finding-category>summary::before,.finding-rule>summary::before{content:"";width:7px;height:7px;border:solid var(--brand);border-width:0 2px 2px 0;transform:rotate(-45deg)}
+    .finding-category[open]>summary::before,.finding-rule[open]>summary::before{transform:rotate(45deg)}
+    .group-label{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;min-width:0;overflow-wrap:anywhere}
+    .finding-category>summary strong{font-size:18px}
+    .category-description{flex-basis:100%;color:var(--muted);font-size:13px}
+    .group-count{color:var(--brand);font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right}
+    .category-rules,.rule-findings{display:grid;gap:12px;padding:0 16px 16px}
+    .finding-rule{background:var(--subtle)}
+    .finding-rule>summary strong{font-size:14px}
+    .rule-findings .finding{width:100%}
     .result-count{font-size:12px;color:var(--muted);margin:14px 0 18px}
     .findings-list{display:grid;gap:24px}
     .finding{background:var(--white);border:1px solid var(--line);border-radius:var(--radius);padding:28px 30px;scroll-margin-top:20px}
@@ -390,6 +482,9 @@ public struct HTMLReporter: AnalysisReporter {
     .filters .search-field{grid-column:span 2}
     .filters>div:nth-child(4){grid-column:span 2}
     .filters>.button{grid-column:span 2}
+    .finding-category>summary,.finding-rule>summary{padding:12px;column-gap:9px;grid-template-columns:auto minmax(0,1fr)}
+    .group-count{grid-column:2;text-align:left}
+    .category-rules,.rule-findings{padding:0 8px 8px}
     .finding{padding:20px 18px}
     .finding h3{font-size:22px}
     .finding-tags{gap:8px}
@@ -431,6 +526,11 @@ public struct HTMLReporter: AnalysisReporter {
     .finding p{font-size:9pt}
     .finding-actions{display:none}
     .findings-list{display:block}
+    .finding-category,.finding-rule{display:block!important;margin-bottom:14px;border:0}
+    .finding-category>summary,.finding-rule>summary{display:block;min-height:0;padding:6px 0;break-after:avoid}
+    .finding-category>summary::before,.finding-rule>summary::before,.filtered-count{display:none!important}
+    .category-rules,.rule-findings{display:block;padding:0}
+    .finding-category::details-content,.finding-rule::details-content{content-visibility:visible}
     .references{display:block}
     .references>*{display:block}
     .references summary{list-style:none}
@@ -477,6 +577,14 @@ public struct HTMLReporter: AnalysisReporter {
         try { localStorage.setItem('inclui-report-theme', theme.value); } catch (_) {}
       });
       const cards = Array.from(document.querySelectorAll('.finding'));
+      const categories = Array.from(document.querySelectorAll('.finding-category'), element => ({
+        element,
+        rules: Array.from(element.querySelectorAll('.finding-rule'), group => ({
+          element: group,
+          cards: Array.from(group.querySelectorAll('.finding'))
+        }))
+      }));
+      const disclosures = document.querySelectorAll('.finding-category, .finding-rule');
       const search = document.getElementById('search');
       const severity = document.getElementById('severity-filter');
       const rule = document.getElementById('rule-filter');
@@ -484,18 +592,49 @@ public struct HTMLReporter: AnalysisReporter {
       const normalize = value => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
       const searchable = new Map(cards.map(card => [card, normalize(card.textContent)]));
       const count = document.getElementById('result-count');
+      const updateGroup = (element, matches, total) => {
+        element.hidden = matches === 0;
+        const filteredCount = element.querySelector('summary .filtered-count');
+        filteredCount.hidden = matches === total;
+        filteredCount.textContent = `${matches} de `;
+      };
+      let openBeforeFiltering;
       const filter = () => {
         const terms = normalize(search.value).trim().split(/\s+/).filter(Boolean);
+        const filtering = Boolean(terms.length || severity.value || rule.value || file.value);
+        if (filtering && !openBeforeFiltering) {
+          openBeforeFiltering = Array.from(disclosures, element => [element, element.open]);
+        }
         let visible = 0;
-        cards.forEach(card => {
-          const matches = (!severity.value || card.dataset.severity === severity.value)
-            && (!rule.value || card.dataset.rule === rule.value)
-            && (!file.value || card.dataset.file === file.value)
-            && terms.every(term => searchable.get(card).includes(term));
-          card.hidden = !matches;
-          if (matches) visible += 1;
+        const matchingRules = [];
+        categories.forEach(category => {
+          let categoryVisible = 0;
+          let categoryTotal = 0;
+          category.rules.forEach(group => {
+            let ruleVisible = 0;
+            group.cards.forEach(card => {
+              const matches = (!severity.value || card.dataset.severity === severity.value)
+                && (!rule.value || card.dataset.rule === rule.value)
+                && (!file.value || card.dataset.file === file.value)
+                && terms.every(term => searchable.get(card).includes(term));
+              card.hidden = !matches;
+              if (matches) ruleVisible += 1;
+            });
+            updateGroup(group.element, ruleVisible, group.cards.length);
+            if (ruleVisible) matchingRules.push(group.element);
+            categoryVisible += ruleVisible;
+            categoryTotal += group.cards.length;
+          });
+          updateGroup(category.element, categoryVisible, categoryTotal);
+          if (filtering && categoryVisible) category.element.open = true;
+          visible += categoryVisible;
         });
-        count.textContent = `${visible} de ${cards.length} ocorrências · prioridade alta primeiro`;
+        if (filtering && matchingRules.length === 1) matchingRules[0].open = true;
+        if (!filtering && openBeforeFiltering) {
+          openBeforeFiltering.forEach(([element, open]) => { element.open = open; });
+          openBeforeFiltering = undefined;
+        }
+        count.textContent = `${visible} de ${cards.length} ocorrências`;
         document.getElementById('no-matches').hidden = cards.length === 0 || visible > 0;
       };
       const reset = () => {
@@ -507,6 +646,19 @@ public struct HTMLReporter: AnalysisReporter {
       [severity, rule, file].forEach(control => control.addEventListener('change', filter));
       document.getElementById('clear-filters').addEventListener('click', reset);
       document.getElementById('reset-empty').addEventListener('click', reset);
+      const revealFinding = () => {
+        if (!/^#finding-\d+$/.test(location.hash)) return;
+        const card = document.getElementById(location.hash.slice(1));
+        if (!card) return;
+        if (card.hidden) {
+          search.value = severity.value = rule.value = file.value = '';
+          filter();
+        }
+        card.closest('.finding-category').open = true;
+        card.closest('.finding-rule').open = true;
+        requestAnimationFrame(() => card.scrollIntoView());
+      };
+      window.addEventListener('hashchange', revealFinding);
       document.getElementById('print-report').addEventListener('click', () => window.print());
       const feedback = document.getElementById('copy-feedback');
       const copyDialog = document.getElementById('copy-dialog');
@@ -555,7 +707,7 @@ public struct HTMLReporter: AnalysisReporter {
       // Print the full report even when filters are active, then restore the view.
       let printDetails = [];
       window.addEventListener('beforeprint', () => {
-        printDetails = Array.from(document.querySelectorAll('.references, .file-inventory')).map(item => [item, item.open]);
+        printDetails = Array.from(document.querySelectorAll('.finding-category, .finding-rule, .references, .file-inventory')).map(item => [item, item.open]);
         printDetails.forEach(([item]) => { item.open = true; });
       });
       window.addEventListener('afterprint', () => {
@@ -564,6 +716,8 @@ public struct HTMLReporter: AnalysisReporter {
       // Reveal controls only after their behavior is ready; the report itself needs no script.
       document.querySelectorAll('.interactive').forEach(element => { element.hidden = false; });
       if (!cards.length) document.querySelector('.filters').hidden = true;
+      filter();
+      revealFinding();
     })();
     """#
 }

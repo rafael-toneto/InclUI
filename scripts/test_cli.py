@@ -51,6 +51,22 @@ class CommandLineTests(unittest.TestCase):
             self.assertEqual(run.stdout, '')
             self.assertIn('SAC003', destination.read_text())
 
+    def test_analysis_timing_is_shared_across_reports(self):
+        folder = self.root / 'timing'
+        run = self.run_checker('--format', 'json', '--report-directory', folder, self.source)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        report = json.loads(run.stdout)
+        timing = report['timing']
+        self.assertEqual(report['schemaVersion'], '1.2')
+        self.assertEqual(timing, json.loads((folder / 'report.json').read_text())['timing'])
+        self.assertGreaterEqual(timing['discoveryMilliseconds'], 0)
+        self.assertGreater(timing['analysisMilliseconds'], 0)
+        self.assertAlmostEqual(timing['totalMilliseconds'],
+                               timing['discoveryMilliseconds'] + timing['analysisMilliseconds'])
+        for name in ('report.html', 'report.md', 'report.txt'):
+            self.assertIn('Tempo da análise estática', (folder / name).read_text())
+        self.assertNotIn('Tempo da análise estática', (folder / 'warnings.txt').read_text())
+
     def test_partial_analysis_records_failure_and_nonzero_exit(self):
         invalid = self.root / 'Unreadable.swift'
         invalid.write_bytes(b'\xff\xfe\xff')
@@ -61,6 +77,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(list(map(normalized, report['analyzedFiles'])), [normalized(str(self.source))])
         self.assertEqual(report['analysisIssues'][0]['filePath'], str(invalid))
         self.assertEqual(report['analysisIssues'][0]['stage'], 'read')
+        self.assertGreater(report['timing']['totalMilliseconds'], 0)
         self.assertIn('Análise incompleta', (folder / 'report.html').read_text())
 
     def test_missing_input_still_produces_failure_report(self):

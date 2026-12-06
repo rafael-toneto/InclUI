@@ -193,15 +193,16 @@ completa do projeto.
 ## Relatórios e severidade
 
 O formato padrão é `xcode`, preservando a integração com o terminal e o Issue Navigator.
-O formato `json` usa um esquema versionado (`1.1`) e inclui:
+O formato `json` usa um esquema versionado (`1.2`) e inclui:
 
 - entradas e arquivos efetivamente analisados;
 - total de diagnósticos e contagens por regra e severidade;
 - regra, título, descrição, severidade, arquivo, linha e coluna;
 - trecho da linha sinalizada, justificativa, sugestão e referências normativas;
 - contexto de linhas próximas ao aviso no campo opcional `sourceContext`;
-- data da execução em ISO 8601.
-- problemas de descoberta/leitura em `analysisIssues`, quando houver.
+- data da execução em ISO 8601;
+- problemas de descoberta/leitura em `analysisIssues`, quando houver;
+- duração das fases da execução no campo `timing`.
 
 Os campos anteriores do JSON continuam disponíveis. Os textos dos diagnósticos nesse
 formato preservam o contrato existente; a orientação em português é apresentada nos
@@ -221,7 +222,22 @@ violação definitiva.
 
 Os relatórios para leitura humana priorizam os avisos de maior impacto. JSON e warnings
 continuam ordenados por arquivo, linha, coluna e regra. Essa ordenação e as chaves JSON
-ordenadas facilitam comparações entre execuções; a data muda a cada análise.
+ordenadas facilitam comparações entre execuções. `generatedAt` e `timing` variam a cada análise.
+
+### Tempo da análise estática
+
+O InclUI mede o tempo decorrido com um relógio monotônico. No JSON, `timing` contém
+`discoveryMilliseconds` (descoberta, deduplicação e ordenação dos arquivos),
+`analysisMilliseconds` (leitura, parsing, aplicação das regras e coleta dos avisos com
+contexto) e `totalMilliseconds` (soma das duas fases). O tempo exclui a inicialização
+da CLI, a agregação final do resultado, a formatação e a gravação dos relatórios.
+Em execuções parciais, confira `analysisIssues` junto da duração registrada.
+
+A janela macOS e os relatórios HTML, Markdown e texto mostram a duração total. Para
+coletar as duas fases, use `inclui --format json <arquivo-ou-pasta>` ou consulte o
+`report.json` gerado pelo plugin do Xcode. Relatórios anteriores continuam legíveis
+sem `timing`. Para comparar projetos, compile a CLI em modo release, execute o binário
+diretamente várias vezes e registre o tamanho e o recorte de cada entrada.
 
 ## Instalação local em um projeto Xcode
 

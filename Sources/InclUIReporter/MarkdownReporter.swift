@@ -13,9 +13,12 @@ public struct MarkdownReporter: AnalysisReporter {
             "InclUI · Gerado em \(HumanReportSupport.generatedAt(result))",
             "## Resumo",
             "**\(diagnostics.count) achado(s) para revisar** em **\(affectedFiles) arquivo(s)**. Arquivos Swift analisados: **\(result.analyzedFiles.count)**.",
-            "\(HumanReportSupport.severitySummary(result)).",
-            "> \(HumanReportSupport.scopeNote)"
+            "\(HumanReportSupport.severitySummary(result))."
         ]
+        if let timing = result.timing {
+            sections.append(HumanReportSupport.analysisTime(timing))
+        }
+        sections.append("> \(HumanReportSupport.scopeNote)")
 
         if !issues.isEmpty {
             sections.append("### Análise incompleta")

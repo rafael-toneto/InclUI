@@ -2,6 +2,13 @@ import Foundation
 import InclUICore
 
 public enum HumanReportSupport {
+    public static func analysisTime(_ timing: AnalysisTiming) -> String {
+        let milliseconds = timing.totalMilliseconds.formatted(
+            .number.precision(.fractionLength(1)).locale(Locale(identifier: "pt_BR"))
+        )
+        return "Tempo da análise estática · \(milliseconds) ms"
+    }
+
     public static let scopeNote = "Esta análise estática identifica padrões de risco no código SwiftUI; não executa o app nem certifica conformidade com todas as diretrizes Apple ou WCAG. Os achados precisam de revisão no contexto da interface. A ausência de avisos não garante acessibilidade."
 
     public static let manualChecks = [

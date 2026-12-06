@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 import InclUIAnalyzer
+import InclUICore
 import InclUIReporter
 
 private enum InclUIResources {
@@ -209,6 +210,11 @@ private struct CheckerView: View {
                 }
             }
             .padding(.vertical, 4)
+            if let timing = result.timing {
+                Text(HumanReportSupport.analysisTime(timing))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             if result.coverageIssueCount > 0 {
                 Label("Análise incompleta. Resolva os problemas de leitura e execute novamente.", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(scheme == .dark ? InclUIStyle.warningDark : InclUIStyle.warningLight)
@@ -422,6 +428,7 @@ private struct GUIRunSummary: Sendable {
     let sourcePath: String
     let reportPath: String
     let fileCount: Int
+    let timing: AnalysisTiming?
     let findingCount: Int
     let coverageIssueCount: Int
     let highCount: Int
@@ -461,6 +468,7 @@ private enum GUIAnalysis {
             sourcePath: inputPath,
             reportPath: report.path,
             fileCount: result.analyzedFiles.count,
+            timing: result.timing,
             findingCount: result.summary.totalIssues,
             coverageIssueCount: result.analysisIssues?.count ?? 0,
             highCount: result.summary.bySeverity["high", default: 0],

@@ -48,15 +48,19 @@ struct ReportBundleTests {
         #expect(decoded.analysisIssues?.first?.filePath == "/project/B.swift")
     }
 
-    @Test("Legacy JSON remains readable without context or coverage fields")
+    @Test("Legacy JSON remains readable without timing or coverage fields")
     func legacyJSON() throws {
         let result = AnalysisResult(inputPaths: ["A.swift"], analyzedFiles: ["A.swift"], diagnostics: [])
-        let legacy = try JSONReporter().render(result).replacingOccurrences(of: "\"1.1\"", with: "\"1.0\"")
+        let output = try JSONReporter().render(result)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let decoded = try decoder.decode(AnalysisResult.self, from: Data(legacy.utf8))
-        #expect(decoded.schemaVersion == "1.0")
-        #expect(decoded.analysisIssues == nil)
+        for version in ["1.0", "1.1"] {
+            let legacy = output.replacingOccurrences(of: "\"1.2\"", with: "\"\(version)\"")
+            let decoded = try decoder.decode(AnalysisResult.self, from: Data(legacy.utf8))
+            #expect(decoded.schemaVersion == version)
+            #expect(decoded.analysisIssues == nil)
+            #expect(decoded.timing == nil)
+        }
     }
 
     @Test("Context retains real line numbers, indentation and CRLF positions")

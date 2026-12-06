@@ -41,7 +41,7 @@ struct HTMLReporterTests {
         #expect(!output.contains("<img src="))
     }
 
-    @Test("Orders actionable findings by priority and retains exact source locations")
+    @Test("Orders rules by priority within a category and retains exact source locations")
     func prioritizesAndLocatesFindings() throws {
         let low = diagnostic(.colorOnlyInformation, path: "/project/A.swift", line: 1)
         let medium = diagnostic(.fixedFontSize, path: "/project/B.swift", line: 4)
@@ -60,6 +60,46 @@ struct HTMLReporterTests {
         #expect(output.contains("Como confirmar no app"))
         #expect(output.contains("Copiar para uma tarefa"))
         #expect(output.contains("Ilustrativo · adapte ao seu código"))
+    }
+
+    @Test("Groups all built-in rules with accurate totals and preserves occurrence links")
+    func groupsFindingsByCategoryAndRule() {
+        let rules = [
+            AccessibilityRuleDefinitions.missingLabel,
+            AccessibilityRuleDefinitions.imageAccessibility,
+            AccessibilityRuleDefinitions.emptyAccessibilityMetadata,
+            AccessibilityRuleDefinitions.fixedFontSize,
+            AccessibilityRuleDefinitions.smallTouchTarget,
+            AccessibilityRuleDefinitions.colorOnlyInformation,
+            AccessibilityRuleDefinitions.restrictedDynamicType,
+            AccessibilityRuleDefinitions.hiddenInteractiveControl,
+            AccessibilityRuleDefinitions.gestureOnlyInteraction,
+            AccessibilityRuleDefinitions.customDragGesture,
+            AccessibilityRuleDefinitions.repeatingMotion
+        ]
+        let findings = rules.enumerated().map { index, rule in
+            diagnostic(rule, path: "/project/View.swift", line: index + 1)
+        } + [diagnostic(.fixedFontSize, path: "/project/View.swift", line: 20)]
+        let output = HTMLReporter().render(result(findings))
+        let categories = output.components(separatedBy: "<details class=\"finding-category\"").dropFirst()
+
+        #expect(categories.count == 3)
+        let expected = [
+            (name: "Nomes e imagens", total: 3, rules: ["SAC001", "SAC002", "SAC006"]),
+            (name: "Texto, toque e cor", total: 5, rules: ["SAC003", "SAC004", "SAC005", "SAC009"]),
+            (name: "Controles, gestos e movimento", total: 4, rules: ["SAC007", "SAC008", "SAC010", "SAC011"])
+        ]
+        for (html, category) in zip(categories, expected) {
+            #expect(html.contains("<strong>\(category.name)</strong>"))
+            #expect(html.contains("</span>\(category.total) ocorrências</span></summary>"))
+            #expect(html.components(separatedBy: "<details class=\"finding-rule\">").count == category.rules.count + 1)
+            for rule in category.rules {
+                #expect(html.contains("data-rule=\"\(rule)\""))
+            }
+        }
+        #expect(output.components(separatedBy: "data-rule=\"SAC003\"").count == 3)
+        #expect(output.contains("<article id=\"finding-2\" class=\"finding\" data-severity=\"high\" data-rule=\"SAC006\""))
+        #expect(output.contains("<article id=\"finding-3\" class=\"finding\" data-severity=\"high\" data-rule=\"SAC007\""))
     }
 
     @Test("Renders numbered surrounding code and marks the finding without losing indentation")
@@ -113,7 +153,7 @@ struct HTMLReporterTests {
         }
     }
 
-    @Test("Produces stable self-contained HTML and leaves findings visible before JavaScript")
+    @Test("Produces stable self-contained HTML with native disclosures")
     func isDeterministicAndProgressivelyEnhanced() {
         let a = diagnostic(.fixedFontSize, path: "/project/A.swift", line: 8)
         let b = diagnostic(.missingLabel, path: "/project/B.swift", line: 2)
@@ -130,6 +170,7 @@ struct HTMLReporterTests {
         #expect(output.contains("navigator.clipboard.writeText"))
         #expect(output.contains("document.execCommand('copy')"))
         #expect(output.contains("id=\"copy-dialog\""))
+        #expect(output.contains("<details class=\"finding-rule\">"))
         let articles = output.components(separatedBy: "<article ").dropFirst()
         #expect(articles.count == 2)
         for article in articles {
@@ -163,6 +204,7 @@ struct HTMLReporterTests {
         )
         let finding = Diagnostic(rule: rule, filePath: "View.swift", line: 1, column: 1)
         let output = HTMLReporter().render(result([finding]))
+        #expect(output.contains("<strong>Outras regras</strong>"))
         #expect(output.contains("Regra do projeto"))
         #expect(output.contains("Revise o controle."))
         #expect(output.contains("Trecho indisponível"))

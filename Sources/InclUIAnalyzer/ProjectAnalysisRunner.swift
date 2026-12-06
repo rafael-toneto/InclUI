@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import InclUICore
 
@@ -18,6 +19,7 @@ public struct ProjectAnalysisRunner: Sendable {
     public init() {}
 
     public func run(inputPaths: [String]) -> ProjectAnalysisRun {
+        let start = DispatchTime.now().uptimeNanoseconds
         let discoverer = SwiftFileDiscoverer()
         var discoveredFilesByPath: [String: URL] = [:]
         var analysisIssues: [AnalysisIssue] = []
@@ -40,10 +42,11 @@ public struct ProjectAnalysisRunner: Sendable {
             }
         }
 
+        let discoveredFiles = discoveredFilesByPath.values.sorted { $0.path < $1.path }
+        let discoveryEnd = DispatchTime.now().uptimeNanoseconds
         let analyzer = SwiftSourceAnalyzer()
         var analyzedFiles: [String] = []
         var diagnostics: [Diagnostic] = []
-        let discoveredFiles = discoveredFilesByPath.values.sorted { $0.path < $1.path }
 
         for file in discoveredFiles {
             do {
@@ -57,12 +60,18 @@ public struct ProjectAnalysisRunner: Sendable {
             }
         }
 
+        let analysisEnd = DispatchTime.now().uptimeNanoseconds
+        let timing = AnalysisTiming(
+            discoveryMilliseconds: Double(discoveryEnd - start) / 1_000_000,
+            analysisMilliseconds: Double(analysisEnd - discoveryEnd) / 1_000_000
+        )
         return ProjectAnalysisRun(
             result: AnalysisResult(
                 inputPaths: inputPaths,
                 analyzedFiles: analyzedFiles,
                 diagnostics: diagnostics,
-                analysisIssues: analysisIssues
+                analysisIssues: analysisIssues,
+                timing: timing
             ),
             discoveredFiles: discoveredFiles,
             invalidInputPaths: invalidInputPaths

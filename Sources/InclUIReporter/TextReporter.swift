@@ -14,7 +14,12 @@ public struct TextReporter: AnalysisReporter {
             "",
             "RESUMO",
             "\(diagnostics.count) achado(s) para revisar em \(Set(diagnostics.map(\.filePath)).count) arquivo(s).",
-            "Arquivos Swift analisados: \(result.analyzedFiles.count)",
+            "Arquivos Swift analisados: \(result.analyzedFiles.count)"
+        ]
+        if let timing = result.timing {
+            lines.append(HumanReportSupport.analysisTime(timing))
+        }
+        lines += [
             HumanReportSupport.severitySummary(result),
             "",
             HumanReportSupport.scopeNote
